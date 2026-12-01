@@ -13,8 +13,8 @@ end of audible speech and the human references were recomputed on that clock (§
 references'): start cue 0.724 (Seamless) and 0.769 (CANDOR), yield cue 0.658 and 0.688. Numbers elsewhere in this
 spec are version 1 (voice-activity clock) unless marked. **Gaze, 2026-11-14:** the partner-gaze measure mixes head
 and eye position and cannot tell a head turn from a look away (§1b, 'What the partner-gaze measure is and is not');
-separate head, eye and gaze-on-partner inputs are planned with a labelled pilot first (§5, phase 2, 'Gaze inputs'),
-not started.
+separate head, eye and gaze-on-partner inputs were built from the stored tracks without a labelled pilot and the
+heads retrained on 2026-11-21 (§5, phase 2, 'Gaze inputs').
 **Files (this repo):** `ovfdb/score/lanes.py`, `ovfdb/score/cues.py`, `ovfdb/score/cue_judge.py`,
 `ovfdb/cli.py` (`score-cues`), `ovfdb/score/report.py` (one new table), `tests/test_cues.py`,
 `results/cues_*.md`, `docs/protocol.md` §11 (new). Training code stays in the private repo; this repo
@@ -532,7 +532,7 @@ cue 0.706 on the CANDOR hold-out (§1b, 'The sequence heads on CANDOR').*
   runner in `ovfdb/score/cue_judge.py`; the audio features come from the public `smart-turn-streaming`
   package (`eot.features`), so this repo adds no torch dependency.
 - Publish `OpenHRI/ovfdb-cue-judge` (CC BY-NC, model card with the phase-1/2 validity numbers).
-- **Gaze inputs (added 2026-11-14; not started).** Why: §1b, 'What the partner-gaze measure is and is not'. The judge
+- **Gaze inputs (added 2026-11-14; built and retrained 2026-11-21).** Why: §1b, 'What the partner-gaze measure is and is not'. The judge
   gets three gaze signals per frame in place of the four partner-gaze columns, from the same extractor on human and
   avatar video:
   1. *head direction*: yaw and pitch in degrees (MediaPipe head transform, already tracked);
@@ -547,17 +547,68 @@ cue 0.706 on the CANDOR hold-out (§1b, 'The sequence heads on CANDOR').*
   estimated the same way. The boundary for 'on the partner' becomes an angle (about the width of a face at the
   seating distance) instead of the 70 % share. Inputs are relative to the partner so that they mean the same thing in
   the training data and on avatars.
-  - *Pilot and gate G (before any re-tracking; est. 1–2 days plus labelling).* A person labels 'eyes on the partner:
-    yes / no' on about 300 frames per source (Seamless, CANDOR, the avatar runs), oversampling hard cases (head moves
-    while the eyes stay; blinks; sideways glances with a still head). Compared against the labels: (a) the current
-    head + iris label, (b) a geometric eye-in-head angle from MediaPipe's iris and eye-corner landmarks, (c) a
-    dedicated appearance-based gaze-estimation model run on face crops (candidates to be chosen; licence and accuracy
-    on these videos unchecked). Agreement as Cohen's kappa (agreement beyond chance: 0 = chance, 1 = perfect), 95 %
-    intervals over recordings, per source. **Gate G:** re-track only where (b) or (c) clearly beats (a). CANDOR's
-    320 × 240 frames leave the eyes a few pixels wide and may support head direction only; decide per corpus.
-  - *If gate G passes:* re-track all recordings (2,296 Seamless, 3,183 CANDOR) and the avatar runs on Modal; rerun the
-    gaze statistics (hypotheses S9 family) as version 3 and the GRU heads with the three inputs; report the gain over
-    the current inputs (the four partner-gaze columns add +0.02 to +0.05 AUC to the decoder, §1b).
+  - *Pilot with hand labels: withdrawn 2026-11-21.* The pilot asked a person to label 'eyes on the partner: yes / no'
+    on single frames. That label cannot be given: in Seamless and CANDOR the partner is off camera at an unknown
+    place, which is the reason the partner's direction is estimated from the listening frames in the first place.
+    Only for an avatar is the partner known (the camera).
+  - *Label-free test in its place (done 2026-11-21; private repo `scripts/cue_gaze_angle.py`, reports
+    `runs/cue_gaze_angle/test_{seamless,candor}.md`).* A listener who keeps looking at one place while the head moves
+    must turn the eyes the opposite way by the same angle. Over listening frames (partner speaks, person does not,
+    eyes open) in which the head turned by at least 1 degree within 0.2 s, the change of the eye's angle in the head
+    per degree of head change must be about −1. Two readings of the stored iris offset (iris centre relative to the
+    midpoint of the eye corners, in eye widths, measured in the image) were tested with the same gain:
+    (1) *eye-in-head*, the reading the current partner-gaze measure assumes when it puts head angles and iris
+    offsets side by side: slope −0.19 [−0.29, −0.12] horizontal and −0.07 [−0.09, −0.02] vertical on Seamless
+    (175 files, 118 conversations of test and dev), +0.16 [+0.10, +0.23] and +0.02 [−0.01, +0.05] on CANDOR (a sample
+    of 300 files of the exploration half; medians over files, 95 % intervals over conversations). No counter-rotation.
+    (2) *in the image*: the eye corners lie near the depth of the eyeball's centre, so the offset is the sine of the
+    gaze direction relative to the camera, and the eye's angle in the head is that minus the head angle: slope −1.22
+    [−1.28, −1.11] and −1.06 [−1.11, −1.03] on Seamless, −0.86 [−0.90, −0.82] and −0.99 [−1.02, −0.97] on CANDOR.
+    **The stored iris offset is a measure of gaze relative to the camera, not of the eye in the head.** The current
+    measure therefore counts the head twice, which is the defect found on 2026-11-14 (a head that tilts while the
+    eyes stay on the partner counts as looking away).
+    - *The offset carries real eye movement* (a signal that ignored the eyes would also pass the slope test). The two
+      eyes, measured separately from the stored landmarks on 109 Seamless test files, agree: correlation between the
+      left and the right eye's horizontal offset 0.78 (middle half of files 0.57 to 0.87), of their changes over
+      0.2 s 0.56; vertical 0.44 and 0.66. Correlation of the offset with itself 0.1 s later: 0.91 and 0.87.
+    - *Noise.* From the disagreement of the two eyes, the two-eye mean is uncertain by about 1.7 degrees horizontally
+      and 2.0 degrees vertically per frame (upper bounds: they include vergence). Against that, a listener's gaze
+      spreads 5.1 degrees horizontally and 2.8 degrees vertically on Seamless (5.6 and 4.0 on CANDOR). **Horizontal
+      gaze is measured well enough; vertical gaze is close to the noise.** Because of this noise the second criterion
+      of the test (head plus eye steadier than the head alone during a head turn) is not met frame by frame: ratio of
+      spreads 1.45 horizontal and 0.86 vertical on Seamless, 1.80 and 1.25 on CANDOR. Inputs built on the gaze angle
+      are to be smoothed over a few frames.
+    - *Not settled: the gain.* Degrees of gaze per eye width of offset are set from anatomy (eye width 29 mm, 10.5 mm
+      from the eye's centre of rotation to the pupil: sine of the angle = 2.76 × offset). The slope test barely
+      depends on it. It needs one calibration against known angles: a short recording of a person looking at marks at
+      known angles, or renders of an avatar with set eye angles (which calibrates that avatar's eyes, not a person's).
+  - *Consequence: no re-tracking, no dedicated gaze model for now.* The three inputs are computed from the tracks
+    already stored for all recordings: head direction (degrees, as tracked); gaze direction relative to the camera
+    (degrees, from the iris offset and the head angle); eye direction in the head (gaze minus head). Partner
+    direction: the robust centre of the person's gaze direction over the listening frames, as `cue_gaze.partner_track`
+    places it today but in gaze angles; gaze on the partner: the angle between the gaze direction and that centre.
+    For a body without eyes (a robot's torso) the same with the head direction alone. Then rerun the gaze statistics
+    (hypotheses S9 family) as version 3 and the GRU heads with the three inputs; report the gain over the current
+    inputs (the four partner-gaze columns add +0.02 to +0.05 AUC to the decoder, §1b). A dedicated gaze-estimation
+    model is reconsidered only if vertical gaze turns out to matter.
+  - *Result of retraining, 2026-11-21* (`scripts/cue_gru_gaze.py`, `modal_gru_inputs.py` in the private repo;
+    selection sets only, fixed scale; AUC = area under the receiver operating characteristic curve). Against the old
+    gaze columns, like for like, the version 3 inputs change the AUC by −0.016 to +0.019 on Seamless and by −0.010 to
+    +0.008 on CANDOR over the four tasks and four input sets, inside the 95 % intervals (about ±0.04 on Seamless,
+    ±0.02 on CANDOR). On Seamless the three agent input sets gain +0.003 to +0.019 on three of the four tasks; CANDOR
+    shows no gain. The inputs therefore keep the accuracy with four fewer columns, are in degrees, are defined for a
+    body without eyes, and count the head once; they do not add accuracy. The expected +0.02 to +0.05 AUC of the
+    decoder's partner-gaze columns was already present in the heads' old inputs. Numbers: `STATUS.md`, entry of
+    2026-11-21, and `runs/cue_gru_inputs/table.md`. Still open: calibration of the gain 2.76 against known angles; the
+    S9 statistics as version 3.
+  - *Check against known angles, 2026-11-22: the reading above is wrong.* On the Columbia Gaze Data Set (56 people,
+    known head and gaze angles; `scripts/cue_gaze_calibrate.py` in the private repo) the stored iris offset is the
+    eye's angle in the head: gaze = head yaw + asin(gain × offset) reproduces the labelled gaze to a median 2.9
+    degrees at gain 3.2 (per-person quartiles of the gain 2.89 to 3.56), against 9.4 degrees for the camera reading.
+    The counter-rotation test above assumed a still gaze during head turns; that assumption, not the old measure,
+    was at fault. Version 3 is therefore mis-specified (which explains why it added no accuracy: its columns are
+    recombinations of the old ones). Vertical sensitivity is about a third of the horizontal. Next: version 4 with
+    gaze = head + eye-in-head at gain 3.2, partner direction = median of that gaze while listening, then retrain.
   - *What it buys on avatars:* the judge can then tell whether an avatar's eyes leave the camera while it talks and come
     back before a turn end, which the current inputs cannot separate from head motion.
 

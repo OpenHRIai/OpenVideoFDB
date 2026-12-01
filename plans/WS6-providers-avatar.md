@@ -31,6 +31,27 @@
 - Persona/system prompt via the vendor API before joining; LLM behind the
   avatar = the vendor's default (document which).
 - Output: `agent.webm` → `agent.wav` (16 kHz) + `agent.mp4`.
+- **Audio-video timing of the recording (measured 2026-11-23, `results/av_offset_source.md`; constants and checks
+  in `ovfdb/score/av_timing.py`).** The recorder as built is within 13 to 20 ms of what Chrome displays for Tavus,
+  Anam and HeyGen; `_webm_to_mp4`'s `-r 30` moves their 25 frames per second video a further 18 to 20 ms earlier.
+  Not caused by the recorder: laptop load, start-up alignment, the AudioWorklet path against the MediaRecorder
+  audio (within about 15 ms). `captureStream()` on the `<video>` element is not a different recording (same
+  tracks, byte-identical file). One hazard: if Chrome has a sender capture time for the video frames,
+  `MediaRecorder` stamps them with it and the recording stops following the display (seen on a local loopback
+  only); `scripts/av_offset_probe.py` records per-frame presentation and capture times and a played-out
+  recording beside the production one to detect it.
+- **Recorder changes applied 2026-11-23** (runs from this date differ from the 363 stored ones in these three
+  points only):
+  1. `_webm_to_mp4` passes frame times through (`-fps_mode vfr -enc_time_base 1:1000` in place of `-r 30`): 0 ms
+     shift on the 15 kept session WebMs, mid-call resolution changes included; frames repeating a neighbour's
+     timestamp are dropped (16 to 49 per HeyGen file). New runs therefore lack the 18 to 20 ms conversion lead of
+     the stored runs; `av_timing.chain_video_early_ms` accounts for it per run.
+  2. `agent.webm` is kept beside `agent.mp4` (10 to 20 MB per clip).
+  3. `web/av_probe.js`, loaded by `avatar.html`, writes the session's timing self-report into run meta as
+     `av_timing` (share of frames with a sender capture time, video delay, receive buffers, stream ids,
+     resolutions), and the provider writes `av_chain` (recorder and converter names).
+  Free end-to-end check before paid runs: `uv run python scripts/avatar_recorder_selftest.py` (production page,
+  driver and converter against a stubbed vendor SDK on localhost; passes with and without a 300 ms video delay).
 
 ## 6c. Generation judge (2 h)
 - Rubrics verbatim from F.6.2–F.6.4 (`generation_preamble.txt`,

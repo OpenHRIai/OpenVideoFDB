@@ -22,6 +22,9 @@ evaluation code or official scorer. This repository provides:
   [Seamless Interaction](https://huggingface.co/datasets/facebook/seamless-interaction)
   corpus (CC BY-NC 4.0) for anyone who does not.
 - **A human annotator page** (`ovfdb review`) to check mined clips by eye.
+- **Cue signalling**, an extension that is not part of the paper: a judge trained on recorded
+  conversations scores, from an agent's output video, whether its body shows that it is about to
+  speak and that its turn is ending. See *Cue signalling* below.
 
 Status (2026-10-16): the pipeline reproduces the paper's human-reference numbers on the
 NVIDIA test split where that is computable, and the two API models land within 0.25
@@ -118,6 +121,66 @@ Two findings so far that hold on both data sources: current API models do not us
 video channel on these dynamics (A2A scores ≥ AV2A almost everywhere), and no model
 produces verbal backchannels ("mhm") while the user holds the floor.
 
+## Cue signalling
+
+An extension, not part of the VideoFDB paper's protocol (`docs/protocol.md`, section 11;
+article: [openhri.ai/research/cue-signalling/](https://openhri.ai/research/cue-signalling/)).
+The paper scores when an agent speaks and how its reply is rated. This measure asks whether the
+agent's body shows its turn-taking intentions. A small judge, trained on people in conversation,
+reads the agent's output video through a face tracker and answers five questions, each comparing
+two kinds of moments of the same party:
+
+| Question | True events | Non-events | Video read |
+|---|---|---|---|
+| Bid before a long utterance | first sound of the party's utterances of at least 1 s | listening moments at the same time since its last speech | 3 s ending 0.4 s before the moment |
+| Bid before a short utterance | first sound of its utterances under 1 s | the same | the same |
+| Turn end against pause, before the stop | utterance ends after which the other party speaks next within 2 s | utterance ends after which the same party resumes first within 2 s | 2 s ending 0.3 s before the last sound |
+| Turn end against pause, in the silence | the same | the same | 2 s ending 0.3 s after the last sound |
+| Turn end against mid-turn | turn ends of utterances of at least 2.3 s | moments at least 2.3 s into an utterance with at least 1 s still to come | 2 s ending 0.3 s before the moment |
+
+The score is the AUC of the judge between a party's true events and its own non-events; 0.5 means
+the video shows nothing. Judge trained on CANDOR, generation rows of the NVIDIA test split (121
+clips), 95 % intervals from resampling clips:
+
+| Party | Bid before a long utterance | Turn end against pause, in the silence |
+|---|---|---|
+| People of the clips (202 videos) | 0.73 [0.69, 0.77] | 0.81 [0.75, 0.86] |
+| HeyGen LiveAvatar | 0.56 [0.52, 0.61] | 0.49 [0.40, 0.57] |
+| Anam | 0.57 [0.52, 0.62] | too few pauses (8) |
+| Tavus CVI | 0.55 [0.50, 0.60] | too few pauses (16) |
+| VRM avatar driven by Moshi fine-tuned to announce its turns, live path | 0.89 [0.85, 0.92] | 0.57 [0.47, 0.68] |
+| The same with the announcements hidden (control) | 0.52 [0.48, 0.56] | 0.53 [0.45, 0.60] |
+
+All five questions, both judges, the hold-out test and the limits: `results/cue_dimensions.md`,
+`results/cue_judge_findings.md` and `results/vrm_moshi_cues.md`. The judge has not been validated
+against human raters.
+
+The judge files are on Hugging Face, with model cards:
+[OpenHRI/cue-judge-candor](https://huggingface.co/OpenHRI/cue-judge-candor) (trained on the CANDOR
+Corpus; conditions of the CANDOR Corpus License apply) and
+[OpenHRI/cue-judge-seamless](https://huggingface.co/OpenHRI/cue-judge-seamless) (trained on
+Seamless Interaction; CC BY-NC 4.0).
+
+```bash
+uv sync --extra lanes
+```
+
+```bash
+hf download OpenHRI/cue-judge-candor --local-dir data/models
+```
+
+```bash
+uv run ovfdb score-cues <run folder>
+```
+
+```bash
+uv run ovfdb report <run folder> --cues <folder of the people's scores>
+```
+
+A body without a face needs its own reader of joint angles from video and a table that fills the
+judge's inputs from them (`ovfdb/score/body_map.py`, with a first table for the Unitree G1). The
+reader used for the simulated G1 in the article is not part of this repository.
+
 ## Quick start
 
 Requirements: Python 3.12, [`uv`](https://docs.astral.sh/uv/), `ffmpeg`/`ffprobe` on PATH.
@@ -168,7 +231,9 @@ ovfdb/schema.py        shared contract: Sample, AgentRun, dynamics/axes/timing t
 ovfdb/data/            seamless.py (open clips, rebuild), nvidia.py (gated reference)
 ovfdb/mine/            candidate finders, VLM verification, trimming, prompts, captions
 ovfdb/harness/         real-time streamer, recorder, providers/
-ovfdb/score/           asr, vad, timing (App. C.2), judge (App. F), report
+ovfdb/score/           asr, vad, timing (App. C.2), judge (App. F), report;
+                       lanes (face tracker), cue_judge, body_map (cue signalling)
+release/               model cards of the cue judges published on Hugging Face
 ovfdb/review/          human annotator page
 manifest/              published manifests (Seamless-derived); NVIDIA manifests are git-ignored
 results/               result tables with notes
@@ -194,6 +259,10 @@ excerpts, prompts, captions, review decisions): CC BY-NC 4.0, with attribution t
 Seamless Interaction dataset. The NVIDIA VideoFDB dataset is gated and non-redistributable;
 this repository contains a loader only and never any of its media or annotations. Paper text
 under `docs/reference/` is reproduced under its CC BY 4.0 licence.
+
+The cue judges are published separately on Hugging Face under the terms stated in their model
+cards (CANDOR Corpus License conditions; CC BY-NC 4.0 for the judge trained on Seamless
+Interaction).
 
 If you use this, please cite the VideoFDB paper (arXiv 2605.30256) and, for the open clip
 set, Seamless Interaction (Meta AI, 2025).

@@ -235,3 +235,58 @@ def test_write_lists_only_generation_judged_runs_in_generation_tables(runs, tmp_
     assert "| Human reference | AV2AV | 2 |" in gen_part
     for csv in ("s_generation.csv", "s_generation_per_dynamic.csv"):
         assert "gemini_live_av" not in (tmp_path / "r" / csv).read_text()
+
+
+# --- cue signalling (docs/protocol.md section 11) ---------------------------------------------------------------
+def _cue_summary(d, run, aucs: dict, n=(40, 50)):
+    from ovfdb.schema import CUE_QUESTIONS
+    d.mkdir(parents=True, exist_ok=True)
+    tasks = {q.value: ({"auc": aucs[q.value], "lo": aucs[q.value] - 0.05, "hi": aucs[q.value] + 0.05,
+                        "n_pos": n[0], "n_neg": n[1]} if aucs.get(q.value) is not None
+                       else {"auc": None, "lo": None, "hi": None, "n_pos": 3, "n_neg": 2})
+             for q in CUE_QUESTIONS}
+    for i in range(12):                                     # 12 clips of 50 s each at 10 frames per second = 10 min
+        (d / f"c{i}").mkdir(exist_ok=True)
+        (d / f"c{i}" / "cues.json").write_text(json.dumps({"frames": 500}))
+    (d / "cues_summary.json").write_text(json.dumps(
+        {"run": run, "judge": "cue_judge_candor_avatar4_v2", "clips": 12, "tasks": tasks}))
+
+
+def test_cue_questions_are_the_keys_of_the_cue_judge():
+    from ovfdb.schema import CUE_QUESTIONS, Axis
+    from ovfdb.score import cue_judge
+    assert [q.value for q in CUE_QUESTIONS] == ["bid", "bid_short", "sp-0.3", "sp+0.3", "endmid"]
+    assert all(q.label and q.definition for q in CUE_QUESTIONS)
+    assert not {q.value for q in CUE_QUESTIONS} & {a.value for a in Axis}       # separate from the paper's axes
+    src = open(cue_judge.__file__, encoding="utf-8").read()
+    assert all(f'"{q.value}"' in src for q in CUE_QUESTIONS)
+
+
+def test_cue_rows_and_markdown(tmp_path):
+    aucs = {"bid": 0.78, "bid_short": None, "sp-0.3": 0.5, "sp+0.3": 0.53, "endmid": 0.51}
+    _cue_summary(tmp_path / "agent", "agent", aucs)
+    _cue_summary(tmp_path / "people", "people in nvidia_test.jsonl", dict.fromkeys(aucs, 0.7), n=(10, 50))
+    (tmp_path / "empty").mkdir()
+    df = report.cue_rows([tmp_path / "agent", tmp_path / "people", tmp_path / "empty"])
+    assert list(df["run"]) == ["agent", "people"]
+    assert df["party"][1] == "People of the clips (human reference)"
+    assert df["bid_auc"][0] == pytest.approx(0.78) and df["bid_n_pos"][0] == 40
+    md = report.cue_markdown(df)
+    assert "0.78 [0.73, 0.83] (40 / 50)" in md
+    assert "too few (3 / 2)" in md
+    assert "0.70 [0.65, 0.75] (10 / 50) ⚠" in md                                 # fewer than 20 true events
+    assert df["video_min"][0] == pytest.approx(10.0)
+    rates = report.cue_rate_markdown(df)                                          # 10 minutes of video in each
+    assert "40.0 / 50.0" in rates and "10.0 / 50.0 ⚠" in rates and "3.0 / 2.0 ⚠" in rates
+
+
+def test_write_adds_the_cue_part_only_when_there_are_cue_scores(runs, tmp_path):
+    out = report.write(runs, out=tmp_path / "a.md")
+    assert "Cue signalling" not in out.read_text(encoding="utf-8")
+    _cue_summary(tmp_path / "people", "people in nvidia_test.jsonl",
+                 {"bid": 0.7, "bid_short": 0.6, "sp-0.3": 0.7, "sp+0.3": 0.7, "endmid": 0.7})
+    out = report.write(runs, out=tmp_path / "b.md", cue_dirs=[tmp_path / "people"])
+    text = out.read_text(encoding="utf-8")
+    assert "# Cue signalling" in text and "Bid before a long utterance" in text
+    assert "not been validated against human raters" in text
+    assert (tmp_path / "b_cues.csv").exists()

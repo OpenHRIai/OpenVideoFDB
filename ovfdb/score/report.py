@@ -454,10 +454,13 @@ def to_paper_markdown(df: pd.DataFrame, extra_cols: list[str] | None = None,
 
 def write(run_dirs: Iterable[str | Path], per_dynamic: bool = False, out: str | Path = "results/summary.md", *,
           judge: str | None = None, n_boot: int = N_BOOT, seed: int = SEED,
-          manifest: str | Path | None = None, rows: int = 0) -> Path:
+          manifest: str | Path | None = None, rows: int = 0,
+          cue_dirs: Iterable[str | Path] | None = None) -> Path:
     """Write `<out>` (markdown) and `<out stem>.csv` (+ `<stem>_per_dynamic.csv` when requested).
 
-    `manifest` (+ `rows` = first N rows) restricts every run to that common row set.
+    `manifest` (+ `rows` = first N rows) restricts every run to that common row set. Runs scored with
+    `ovfdb score-cues` add a "Cue signalling" part (+ `<stem>_cues.csv`); `cue_dirs` names further folders with a
+    `cues_summary.json` for that part only, such as the people of the clips (`score-cues --people`).
     """
     run_dirs = [Path(r) for r in run_dirs]
     out = Path(out)
@@ -543,8 +546,135 @@ def write(run_dirs: Iterable[str | Path], per_dynamic: bool = False, out: str | 
                       to_paper_markdown(gpdf, ["Setting", "dynamic_type"], GEN_PAPER_COLUMNS),
                       "## Generation per dynamic with 95 % bootstrap CIs", "",
                       to_markdown(gpdf, ["Model", "Setting", "dynamic_type"], GEN_METRIC_COLUMNS)]
+    parts += cue_section(list(run_dirs) + [Path(c) for c in (cue_dirs or [])], out)
     out.write_text("\n".join(parts), encoding="utf-8")
     return out
+
+
+# --- cue signalling (docs/protocol.md section 11; an OpenVideoFDB extension) -------------------------------------
+#: Below this many true events or non-events a cue score is printed with a warning mark: its interval is too wide
+#: to compare parties (the judge itself gives no AUC under 5).
+CUE_MIN_EVENTS = 20
+#: Frames per second of the face track the cue judge reads (`frames` in each clip's cues.json).
+FACE_FPS = 10
+
+
+def _cue_label(d: Path, summary: dict) -> str:
+    """Display name of the party a cue summary describes: the people of a manifest, or the run's agent."""
+    if str(summary.get("run", "")).startswith("people in "):
+        return "People of the clips (human reference)"
+    render = _read_json(d / "render_meta.json")     # a VRM avatar rendered from another run's audio (scripts/vrm_render.py)
+    if render:
+        return (f"VRM avatar `{render.get('vrm')}`, cue mode `{render.get('cue_mode')}`, "
+                f"on the audio of `{Path(str(render.get('source_run'))).name}`")
+    for rj in sorted(d.glob("*/run.json")):
+        meta = _read_json(rj) or {}
+        if meta.get("provider"):
+            return model_name(meta["provider"], meta.get("model"))
+    return str(summary.get("run") or d.name)
+
+
+def cue_rows(dirs: Iterable[str | Path]) -> pd.DataFrame:
+    """One row per folder that holds a `cues_summary.json` (`ovfdb score-cues`): the party, the judge, and per cue
+    question the AUC with its 95 % interval and the numbers of true events and non-events. Folders without a
+    summary are left out."""
+    from ovfdb.schema import CUE_QUESTIONS
+    rows = []
+    for d in map(Path, dirs):
+        s = _read_json(d / "cues_summary.json")
+        if not s or "tasks" not in s:
+            continue
+        frames = [(_read_json(c) or {}).get("frames") or 0 for c in sorted(d.glob("*/cues.json"))]
+        row = {"party": _cue_label(d, s), "run": d.name, "judge": s.get("judge"), "clips": s.get("clips"),
+               "video_min": round(sum(frames) / FACE_FPS / 60, 1) if frames else None}
+        for q in CUE_QUESTIONS:
+            t = s["tasks"].get(q.value) or {}
+            for k in ("auc", "lo", "hi", "n_pos", "n_neg"):
+                row[f"{q.value}_{k}"] = t.get(k)
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _cue_cell(row: pd.Series, key: str) -> str:
+    n_pos, n_neg = row.get(f"{key}_n_pos"), row.get(f"{key}_n_neg")
+    n = f"({int(n_pos or 0)} / {int(n_neg or 0)})"
+    auc = row.get(f"{key}_auc")
+    if auc is None or (isinstance(auc, float) and math.isnan(auc)):
+        return f"too few {n}"
+    few = " ⚠" if min(int(n_pos or 0), int(n_neg or 0)) < CUE_MIN_EVENTS else ""
+    return f"{auc:.2f} [{row[f'{key}_lo']:.2f}, {row[f'{key}_hi']:.2f}] {n}{few}"
+
+
+def cue_markdown(df: pd.DataFrame) -> str:
+    from ovfdb.schema import CUE_QUESTIONS
+    if df.empty:
+        return "_(no cue scores)_\n"
+    head = ["Party", "Run", "Clips"] + [q.label for q in CUE_QUESTIONS]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for _, r in df.iterrows():
+        lines.append("| " + " | ".join([str(r["party"]), f"`{r['run']}`", str(r["clips"])]
+                                        + [_cue_cell(r, q.value) for q in CUE_QUESTIONS]) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def cue_rate_markdown(df: pd.DataFrame) -> str:
+    """How often each cue question arises for a party: scored true events and non-events per 10 minutes of the
+    party's video. A cell of the AUC table marked as too few is explained here: the party seldom produces that kind
+    of event. Per minute and not per clip, because a clip is not the same unit for every party."""
+    from ovfdb.schema import CUE_QUESTIONS
+    if df.empty:
+        return "_(no cue scores)_\n"
+    head = ["Party", "Run", "Clips", "Video, minutes"] + [q.label for q in CUE_QUESTIONS]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for _, r in df.iterrows():
+        minutes = r.get("video_min")
+        minutes = float(minutes) if minutes is not None and not pd.isna(minutes) else 0.0
+        cells = []
+        for q in CUE_QUESTIONS:
+            n_pos, n_neg = int(r.get(f"{q.value}_n_pos") or 0), int(r.get(f"{q.value}_n_neg") or 0)
+            few = " ⚠" if min(n_pos, n_neg) < CUE_MIN_EVENTS else ""
+            cells.append(f"{10 * n_pos / minutes:.1f} / {10 * n_neg / minutes:.1f}{few}" if minutes else "—")
+        lines.append("| " + " | ".join([str(r["party"]), f"`{r['run']}`", str(r["clips"]),
+                                        f"{minutes:.1f}" if minutes else "—"] + cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def cue_section(dirs: Iterable[str | Path], out: Path | None = None) -> list[str]:
+    """The report's "Cue signalling" part: empty when none of the folders has cue scores."""
+    from ovfdb.schema import CUE_QUESTIONS
+    df = cue_rows(dirs)
+    if df.empty:
+        return []
+    if out is not None:
+        df.to_csv(out.with_name(out.stem + "_cues.csv"), index=False)
+    judges = sorted({str(j) for j in df["judge"].dropna()})
+    return [
+        "# Cue signalling (OpenVideoFDB extension, docs/protocol.md section 11)",
+        "",
+        ("Not part of the VideoFDB paper's protocol. Does the party's face show its turn-taking intentions? Each "
+         "cell is the AUC (area under the receiver operating characteristic curve): the probability that the cue "
+         "judge scores a randomly chosen true event of the party above a randomly chosen non-event of the same "
+         "party, read from the party's video alone. 0.5 = the face shows nothing a viewer could use; 1.0 = perfect. "
+         "Brackets: 95 % interval from resampling clips. Parentheses: number of true events / number of non-events; "
+         f"⚠ = fewer than {CUE_MIN_EVENTS} of either, do not compare. "
+         f"Judge file: {', '.join(judges) or '—'}. The judge has not been validated against human raters."),
+        "",
+        *[f"- **{q.label}.** {q.definition}" for q in CUE_QUESTIONS],
+        "",
+        cue_markdown(df),
+        "## How often each question arises",
+        "",
+        ("Scored true events / non-events per 10 minutes of the party's video (the counts of the table above divided "
+         "by the minutes of video scored, times 10). Minutes and not clips, because a clip is not the same unit for "
+         "every party: for an agent it is one recording of the agent answering one benchmark clip; for the people it "
+         "is one person on video in one benchmark clip, and a clip with both people on video counts twice. A party "
+         "that seldom produces one kind of event, for example an agent that rarely pauses within its turn or rarely "
+         f"gives an utterance shorter than 1 s, has a low rate here and a cell marked ⚠ above (fewer than "
+         f"{CUE_MIN_EVENTS} of either kind in the whole run): for that party the question hardly arises, and the "
+         "low rate, compared with the rate of the people of the clips, is the result to report in place of the AUC."),
+        "",
+        cue_rate_markdown(df),
+    ]
 
 
 #: `write()` takes a `per_dynamic: bool` flag (CLI contract), so the table builder needs another name there.

@@ -71,11 +71,12 @@ class CueEvents:
 
 
 def mine_events(agent: Sequence[Segment], user: Sequence[Segment], clip_end: float, *, h: float = 1.0,
-                fps: int = 10, seed: int = 0) -> CueEvents:
+                fps: int = 10, seed: int = 0, max_response_s: float = MAX_RESPONSE_S) -> CueEvents:
     """WS9 outcome rules on the agent's offsets and onsets, plus 1:1 matched negatives.
 
     complete:   agent utterance ≥ FLOOR_S ends at t; the user's first real (non-backchannel) onset after t is
-                within MAX_RESPONSE_S and the agent does not speak again for MIN_YIELD_S after that onset.
+                within ``max_response_s`` (default MAX_RESPONSE_S; a live agent as the partner answers later
+                than a person, WS11) and the agent does not speak again for MIN_YIELD_S after that onset.
     incomplete: agent utterance ≥ FLOOR_S ends at t; the agent resumes within MAX_PAUSE_S before any real
                 user onset.  Anything else (long silence, clip end, overlap) is not an event.
     onset:      a real agent utterance starts at t and the agent's previous real speech ended ≥ LISTEN_S before.
@@ -100,7 +101,7 @@ def mine_events(agent: Sequence[Segment], user: Sequence[Segment], clip_end: flo
         a_resume = float(nxt_a[0]) if len(nxt_a) else np.inf
         nxt_u = u_real_on[u_real_on > t - 1e-9]
         u_on = float(nxt_u[0]) if len(nxt_u) else np.inf
-        if u_on - t <= MAX_RESPONSE_S and u_on < a_resume and a_resume - u_on >= MIN_YIELD_S:
+        if u_on - t <= max_response_s and u_on < a_resume and a_resume - u_on >= MIN_YIELD_S:
             ev.completes.append(t)
         elif a_resume - t <= MAX_PAUSE_S and a_resume < u_on and a_resume <= clip_end:
             ev.incompletes.append((t, a_resume))
@@ -124,10 +125,13 @@ def mine_events(agent: Sequence[Segment], user: Sequence[Segment], clip_end: flo
         ev.midturn = sorted(float(t[i]) for i in rng.choice(mid, size=len(ev.completes), replace=len(mid) < len(ev.completes)))
     real_ends = np.array(sorted(s.end for s in a_real))
     real_starts = np.array(sorted(s.start for s in a_real))
-    j = np.searchsorted(real_ends, t, side="right") - 1
-    since_real = np.where(j >= 0, t - real_ends[np.clip(j, 0, None)], np.inf)
-    k = np.searchsorted(real_starts, t, side="left")
-    to_next = np.where(k < len(real_starts), real_starts[np.clip(k, None, max(len(real_starts) - 1, 0))] - t, np.inf)
+    if len(real_ends):
+        j = np.searchsorted(real_ends, t, side="right") - 1
+        since_real = np.where(j >= 0, t - real_ends[np.clip(j, 0, None)], np.inf)
+        k = np.searchsorted(real_starts, t, side="left")
+        to_next = np.where(k < len(real_starts), real_starts[np.clip(k, None, len(real_starts) - 1)] - t, np.inf)
+    else:                                   # the agent never really speaks: no onsets, so no negatives either
+        since_real = to_next = np.full(n, np.inf)
     near_bc = np.zeros(n, bool)
     for s in a_bc:
         k0, k1 = int(np.floor((s.start - BACKCHANNEL_EXCLUDE_S) * fps)), int(np.ceil((s.end + BACKCHANNEL_EXCLUDE_S) * fps))

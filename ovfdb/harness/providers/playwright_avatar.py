@@ -11,7 +11,9 @@ How it works (see `ovfdb/harness/web/avatar.html`):
   MediaRecorder on the remote tracks (→ `agent.webm` → `agent.mp4`, t=0 aligned with the clip) and an
   AudioWorklet that ships the remote audio as 16 kHz PCM chunks with clip-relative timestamps → `AudioOut`.
 - The streamer's own audio/frame pushes are ignored (the page is the sender); `stop()` ends the
-  recording, converts the webm, ends the vendor session and closes the browser.
+  recording, converts the webm (frame times passed through; `agent.webm` is kept), ends the vendor session and
+  closes the browser. The page also reports the session's audio-video timing (`web/av_probe.js` → run meta
+  `av_timing`, checked with `ovfdb.score.av_timing.flags`); see `results/av_offset_source.md`.
 
 Vendors: `tavus` (full CVI pipeline: Raven perception sees the user video → AV2AV; default LLM
 tavus-gemma-4, stock Phoenix-4.5 replica) and `anam` (audio-only input → A2AV; stock Cara-4 avatar,
@@ -318,6 +320,7 @@ class PlaywrightAvatar:
     def _serve_http(self) -> int:
         self._tmp = Path(tempfile.mkdtemp(prefix="ovfdb_avatar_"))
         shutil.copy(WEB_DIR / "avatar.html", self._tmp / "avatar.html")
+        shutil.copy(WEB_DIR / "av_probe.js", self._tmp / "av_probe.js")
         os.symlink(Path(self.sample.user_video_path).resolve(), self._tmp / "user.mp4")
         os.symlink(Path(self.sample.user_audio_path).resolve(), self._tmp / "user.wav")
         port = _free_port()
@@ -449,9 +452,9 @@ class PlaywrightAvatar:
                 webm.write_bytes(self._webm)
                 mp4 = self.out_dir / "agent.mp4"
                 ok = await asyncio.to_thread(_webm_to_mp4, webm, mp4)
+                self.meta["av_chain"] = {"recorder": RECORDER, "converter": CONVERTER}
                 if ok:
-                    self.agent_video_path = str(mp4)
-                    webm.unlink(missing_ok=True)
+                    self.agent_video_path = str(mp4)       # agent.webm is kept: it holds the recorder's own timestamps
                 else:
                     self.errors.append("ffmpeg webm→mp4 failed; kept agent.webm")
                     self.agent_video_path = str(webm)
@@ -488,10 +491,21 @@ def _wav_seconds(path: str) -> float:
     return info.frames / info.samplerate
 
 
+#: How the stored video was made; written to run meta as `av_chain` and read by `ovfdb/score/av_timing.py`.
+#: Runs without `av_chain` (before 2026-11-23) were converted with `-r 30`, which re-times frames onto a 30 per
+#: second grid and moved the vendors' 25 frames per second video about 20 ms earlier (results/av_offset_source.md).
+RECORDER = "mediarecorder-raw-tracks"
+CONVERTER = "passthrough"
+
+
 def _webm_to_mp4(webm: Path, mp4: Path) -> bool:
     # WebRTC tracks change resolution mid-call (e.g. 427x240 → 1280x720); normalise so libx264 accepts them.
+    # Frame times are passed through: no `-r`, and the encoder counts in the WebM's own milliseconds
+    # (`-enc_time_base 1:1000`; without it ffmpeg rounds a 30 frames per second WebM onto a 1/30 s grid, up to 20 ms
+    # off). A frame that repeats its neighbour's timestamp is dropped (`-fps_mode vfr`).
     vf = "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1"
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-fflags", "+genpts", "-i", str(webm), "-vf", vf, "-r", "30",
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-fflags", "+genpts", "-i", str(webm), "-vf", vf, "-fps_mode", "vfr",
+           "-enc_time_base", "1:1000",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(mp4)]
     r = subprocess.run(cmd, capture_output=True, text=True, check=False)

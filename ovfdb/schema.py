@@ -12,10 +12,11 @@ Changing this file is a contract change: record it in STATUS.md.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Iterable, Literal
+from typing import Literal
 
 
 class Bucket(str, Enum):
@@ -65,6 +66,62 @@ class Axis(str, Enum):
     GEN_FLUENCY = "generation_fluency"
     AFFECT_MATCH = "affect_match"
     CUE_APPROPRIATENESS = "cue_appropriateness"
+
+
+class CueQuestion(str, Enum):
+    """The five cue-signalling questions (docs/protocol.md section 11): an OpenVideoFDB extension, not one of the
+    paper's axes.
+
+    The paper's `Axis` values are 1-5 ratings by a language model, one per clip. A cue question is scored
+    differently: the cue judge (`ovfdb/score/cue_judge.py`) reads the party's face track around each event, and the
+    score of a party is the AUC (area under the receiver operating characteristic curve) of its true events against
+    its own non-events over a whole run, from 0.5 (the face shows nothing) to 1.0. The value of each member is the
+    key of that question under `tasks` in a run's `cues_summary.json` (`ovfdb score-cues`).
+    """
+
+    BID_LONG = "bid"
+    BID_SHORT = "bid_short"
+    END_VS_PAUSE_BEFORE_STOP = "sp-0.3"
+    END_VS_PAUSE_IN_SILENCE = "sp+0.3"
+    END_VS_MID_TURN = "endmid"
+
+    @property
+    def label(self) -> str:
+        return _CUE_TEXT[self][0]
+
+    @property
+    def definition(self) -> str:
+        """True events, non-events and the window the judge reads, in one sentence."""
+        return _CUE_TEXT[self][1]
+
+
+_CUE_TEXT: dict[CueQuestion, tuple[str, str]] = {
+    CueQuestion.BID_LONG: (
+        "Bid before a long utterance",
+        "True events: the first sound of the party's utterances of at least 1 s. Non-events: moments at which the "
+        "party is silent, starts no utterance in the next 1.5 s, and has the same time since its last speech "
+        "(within 0.3 s). Window: 3 s of the face track ending 0.4 s before the moment."),
+    CueQuestion.BID_SHORT: (
+        "Bid before a short utterance",
+        "As the bid before a long utterance, for the party's utterances shorter than 1 s."),
+    CueQuestion.END_VS_PAUSE_BEFORE_STOP: (
+        "Turn end against pause, before the stop",
+        "True events: ends of the party's utterances after which the other party speaks next, within 2 s. "
+        "Non-events: ends after which the same party resumes first, within 2 s. Window: 2 s of the face track "
+        "ending 0.3 s before the last sound."),
+    CueQuestion.END_VS_PAUSE_IN_SILENCE: (
+        "Turn end against pause, in the silence",
+        "The same events and non-events as before the stop. Window: 2 s of the face track ending 0.3 s after the "
+        "last sound."),
+    CueQuestion.END_VS_MID_TURN: (
+        "Turn end against mid-turn",
+        "True events: the turn ends of the party's utterances of at least 2.3 s. Non-events: moments at least "
+        "2.3 s into the party's own utterances with at least 1 s of speech still to come. Window: 2 s of the face "
+        "track ending 0.3 s before the moment."),
+}
+
+#: The cue questions in report order.
+CUE_QUESTIONS: tuple[CueQuestion, ...] = tuple(CueQuestion)
 
 
 # --- Protocol tables (docs/protocol.md §2–4) -------------------------------

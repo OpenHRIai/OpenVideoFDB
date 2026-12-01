@@ -47,3 +47,11 @@ Claude sessions running in sequence and in parallel.
   interaction; NVIDIA ids pass through unchanged.
 - Keep functions pure where possible (segment lists in, numbers out) so
   they can be tested without media.
+
+## Publishing
+- The remote `origin` is the private working repository. The remote `openhri` is the public
+  repository. Never push a working branch to `openhri`.
+- The public repository receives releases only: one squashed commit on the local branch `public`,
+  pushed as `openhri main`. The steps are under "Releases to the public repository" in `STATUS.md`.
+- Before a release, read the whole difference `git diff public..<working branch>` as an outside
+  reader would: no keys, account names, local paths, or identifiers of other systems.

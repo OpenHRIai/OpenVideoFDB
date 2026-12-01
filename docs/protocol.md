@@ -252,3 +252,126 @@ Ground). Reproduce this before trusting any model score.
   these dynamics sees the USER's own clip and the partner's pre-window transcript only. Rules in
   `ovfdb/mine/dialogue.py`. Residual gap to the paper: pauses where the partner cut in *and* the user never
   resumed cannot be recovered without a human, so v1 excludes them.
+
+## 11. Cue signalling (an OpenVideoFDB extension, not part of the paper's protocol)
+
+The paper scores what an agent says and when, and a language model rates its video on sampled 256-pixel frames. It
+does not measure whether the agent's face shows its turn-taking intentions: whether a viewer can see that the agent
+is about to speak (its bid), or that its turn is ending. This section adds that measure. It is deterministic and
+uses no language model.
+
+**The judge.** Small recurrent networks (one GRU layer, three networks averaged per question) trained on people in
+conversation. Each reads 2 or 3 seconds of one party's face track at 10 frames per second and answers one question
+about that party:
+
+| Question | True events | Non-events | Window |
+|---|---|---|---|
+| Bid before a long utterance | the first sound of its utterances of at least 1 s | listening moments at the same time since its last speech | 3 s ending 0.4 s before the first sound |
+| Bid before a short utterance | the same for utterances under 1 s | the same | the same |
+| Turn end against pause, before the stop | utterance ends after which the other party speaks next (within 2 s) | utterance ends after which this party resumes first (within 2 s) | 2 s ending 0.3 s before the last sound |
+| Turn end against pause, in the silence | the same | the same | 2 s ending 0.3 s after the last sound |
+| Turn end against mid-turn | the turn ends of utterances of at least 2.3 s | moments at least 2.3 s into its own utterances, with at least 1 s still to come | 2 s ending 0.3 s before the last sound |
+
+**What is read.** The agent's output video, through the face tracker of `ovfdb/score/lanes.py` (MediaPipe face
+landmarker), and the agent's and the user's audio, through one voice-activity detector (`ovfdb/score/vad.py`).
+Nothing is read from the agent's internal state, so any agent that returns a video can be scored. The audio only
+places the events; the judge sees the face alone.
+
+**Inputs** (the default judge, 21 columns): head angles and their change; gaze relative to the partner and its
+change; the angle between the gaze (and the head) and the partner; mouth opening; blinks.
+- Gaze = head angle + eye angle in the head, with eye angle = asin(3.2 × iris offset), the iris offset being the
+  iris centre's distance from the midpoint of the eye corners in eye widths. The factor 3.2 was fitted on known
+  gaze angles (Columbia Gaze Data Set, 56 people; median error 2.9 degrees horizontally). Vertical gaze is weak in
+  this tracker: about a third of the horizontal sensitivity.
+- The partner direction is not known from the video. It is taken as the party's median gaze over the frames where
+  the other party speaks and this one does not.
+- Tracker columns are centred on the party's own mean over its non-speaking frames of the clip and divided by one
+  fixed scale per column, the same for every person and every agent.
+
+**Events.** Each value below is taken from what people do in the two training corpora, measured without any
+model (every speech start and stop of the training conversations: 61,779 starts on Seamless Interaction, 377,134 on
+CANDOR), and not from any agent the judge scores.
+- *Utterance.* Voiced regions of one party closer than 0.64 s are one utterance. People: the share of starts
+  before which the mouth had closed during the party's own silence rises smoothly with that silence and passes one
+  half at 0.64 to 0.8 s on both corpora (50 % and 49 %). From there a start has, more often than not, its own
+  run-up; with less silence the mouth is mostly held open and the speech carries on. The change is gradual, so
+  values from about 0.6 to 0.8 s are equally defensible.
+- *Bid.* The first sound of an utterance; long if the utterance lasts at least 1 s, short otherwise. The 1 s is a
+  convention: in people the mouth opens earlier the longer the speech that follows (half open at least 0.3 s ahead
+  before 28 to 30 % of utterances of 0.3 to 0.5 s and before 49 to 53 % of those of 4 s or more), smoothly, with
+  nothing marking 1 s.
+- *Turn end and pause.* At an utterance's last sound: a turn end if the other party speaks next or is speaking, a
+  pause if the same party resumes first; only when someone speaks within 2 s. People: someone has spoken within 2 s
+  after 95 to 97 % of stops, and beyond 2 s the party that speaks first is the same one in 51 % of cases on both
+  corpora, so later stops carry no end-or-pause information.
+- *Lead of the bid.* The window ends 0.4 s before the first sound. No lead is singled out by people: the mouth alone
+  separates a start from listening with AUC 0.74 to 0.75 at 0.1 s, 0.68 to 0.69 at 0.4 s, 0.64 to 0.66 at 0.64 s and
+  0.60 to 0.63 at 1 s, and the typical mouth is half open 0.47 s (Seamless) to 0.64 s (CANDOR) ahead.
+- *The listening moment of a bid.* The judge's window reaches 3.4 s back, further than the 0.64 s of silence, so
+  the window of most bids holds the party's own earlier speech, and a party that spoke two seconds ago is likelier
+  to speak again. Each bid is compared with a moment of the same clip at which the party is silent, starts no
+  utterance in the next 1.5 s, and has the same time since its last speech (within 0.3 s; beyond the window counts
+  as the same). What separates the two is then the run-up to speech. Bids without such a moment are left out.
+- *Turn end against mid-turn.* Asked only where the party's utterance began at least 2.3 s before the moment, so
+  that the party speaks throughout the 2 s window ending 0.3 s before it. The window of a short utterance's end
+  holds the silence before the utterance, and the mouth then answers the question without any end cue: asked at
+  every turn end, people scored 0.84, of which the mouth carried 0.21, against 0.70 where the party spoke
+  throughout both windows.
+- Two rules that were tried and dropped: comparing with pauses of any length for the question in the silence (a
+  pause under 0.6 s has the party speaking again when the face is read), and comparing bids with any listening
+  moment (the party's speech history then answers the question).
+
+**Score.** Per question, the AUC between the judge's probabilities at the party's true events and at its
+non-events, with a 95 % interval from resampling clips. 0.5: the face shows nothing a viewer could use. A question
+is left out when its window starts before the clip or has a face in under half of its frames. The score compares a
+party with itself (its events against its non-events), so it does not reward a face for looking human in general.
+
+**Reference and checks** (`results/cues_nvidia_generation.md`). People on video in the NVIDIA test clips, never
+seen in training, score 0.73 on the bid before a long utterance, 0.65 before a short one, 0.81 on turn end against
+pause before and after the stop, and 0.77 on turn end against mid-turn (version 2 judge trained on CANDOR; the
+judge trained on Seamless Interaction agrees within 0.04). Reading the face of another conversation gives 0.42 to
+0.50 for people. The bid is read from the mouth, the turn end against pause from gaze and the mouth.
+
+**Limits.**
+- *Audio-video timing.* Events are timed on the audio and the face is read from the video, so a lag between a
+  recording's picture and sound changes the score. Rules, from `results/av_offset_source.md` (2026-11-23; 363
+  stored recordings, 55 local control runs, 15 fresh vendor sessions) and encoded in `ovfdb/score/av_timing.py`:
+  - *Scores are reported as recorded.* For the three avatar vendors the recording shows, to within 31 to 40 ms,
+    what a Chrome viewer sees: the production recorder is 13 to 20 ms early against the display and the `-r 30`
+    conversion of the runs before 2026-11-23 moves the picture a further 18 to 20 ms earlier (later runs pass
+    frame times through). `av_timing.chain_video_early_ms(provider, converter)` returns this constant. It is below the 100 ms step of the face tracks and is not applied by
+    default; undoing it moves the bid score by 0.01 to 0.04, inside the 95 % interval.
+  - *No per-clip correction as a headline.* Moving each clip so that mouth and sound coincide removes lag that a
+    viewer sees (HeyGen: about 100 ms of picture lead, because HeyGen does not send audio and video as one
+    synchronised stream; Tavus: late picture in the stream itself). Such scores may be reported beside the
+    as-recorded ones, labelled as the agent with its audio-video lag removed.
+  - *Check every new avatar run for capture-time stamping.* When Chrome has an estimate of the sender's capture
+    time for the video frames, `MediaRecorder` stamps them with it and the recorded picture is early by the
+    video's whole capture-to-display delay; the recording then does not show what was displayed. This occurred on
+    a local control and for none of the three vendors. Before scoring a new vendor, a new avatar pipeline or after
+    a Chrome update, pass each run's `av_timing` (written to `run.json` meta by the recorder from 2026-11-23) to
+    `av_timing.flags`, which reports this case and unsynchronised playout; `scripts/av_offset_probe.py vendor`
+    additionally records a played-out recording beside the production one.
+  - *The lag estimate is noisy.* Mouth opening against sound level fails on about one utterance in four, also on
+    people; use medians over many clips, not single clips.
+- *Turn end against mid-turn.* Few people's turn ends follow an utterance of at least 2.3 s (44 of 126 in the
+  NVIDIA clips), so the reference interval is wide.
+- *Judge versions.* Version 2 files (`*_v2.npz`) were trained on moments labelled with the rules above. Version 1
+  files were trained with the corpora's own event rules; they still load, and answer both bid questions with one
+  network.
+- *Bids without speech.* A bid that is not followed by an utterance is not an event here.
+- *The user is a recording.* Whether the user reacts to the agent's cues cannot be seen.
+- *Faces only.* A body without a face the tracker finds cannot be scored.
+
+**Use.** `ovfdb score-cues <run>` writes `<clip>/cues.json` (every question with the judge's probability) and
+`<run>/cues_summary.json`; `ovfdb score-cues --people <manifest>` scores the people on video in a manifest. Needs
+the `lanes` extra. Code: `ovfdb/score/cue_judge.py` (numpy only).
+
+**Judge files and licences.** A judge file's licence follows its training data and is stored in the file.
+`cue_judge_candor_avatar4_v2.npz` (default) was trained on the CANDOR corpus under the CANDOR Corpus License (version 2.1 at
+training time; version 2.2 since 2026-11-23), which permits training and commercial use, forbids redistributing the
+recordings or derivatives of them, and requires a notice and link with a shared model (clauses 3(c) and 7; the
+notice, conditions of use and citation are in the model card, `release/cue-judge-candor/README.md`). The file
+contains no recordings. `cue_judge_seamless_*.npz` were trained
+on Seamless Interaction (CC BY-NC 4.0) and are for non-commercial use. The gaze factor was fitted on the Columbia
+Gaze Data Set, which is made available for non-commercial use.

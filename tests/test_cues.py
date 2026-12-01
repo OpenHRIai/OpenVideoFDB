@@ -51,6 +51,13 @@ def test_mine_rules_edges():
     assert ev3.onsets == [0.0, 6.0]
 
 
+def test_mine_agent_without_real_speech():
+    # an agent that stays silent, or only backchannels, yields no events (this used to raise IndexError)
+    for agent in ([], [bc(2.0)], [bc(2.0), bc(6.0)]):
+        ev = cues.mine_events(agent, [seg(0.0, 9.0)], clip_end=10.0)
+        assert ev.counts() == {"completes": 0, "incompletes": 0, "onsets": 0, "midturn": 0, "listening": 0}
+
+
 def test_merge_segments():
     m = cues.merge_segments([seg(0, 1, "a b", 2), seg(1.1, 2, "c", 1), seg(2.5, 3, "d", 1)])
     assert [(s.start, s.end, s.n_words) for s in m] == [(0, 2, 3), (2.5, 3, 1)]

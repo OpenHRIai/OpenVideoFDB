@@ -179,6 +179,32 @@ def score_generation(run_dir: str, judge: str = "gpt-4o", axes: str = "all", man
                f"(~${u['est_cost_usd'] or 0:.2f}, ~${u['est_cost_per_fresh_row_usd'] or 0:.3f} per fresh row)")
 
 
+@app.command("score-cues")
+def score_cues(run_dir: str = typer.Argument("", help="a run folder; leave empty with --people"),
+               judge: str = typer.Option("data/models/cue_judge_candor_avatar4_v2.npz", help="judge file (.npz)"),
+               manifest: str = "", people: str = typer.Option("", help="score the people on video in this manifest instead of a run"),
+               out: str = typer.Option("", help="with --people: output folder (default runs/cues_people/<manifest name>)"),
+               force: bool = False):
+    """WS10: the cue judge on each clip's agent video (does the agent's face show when it is about to speak or stop?).
+
+    Reads `<clip>/agent.mp4` and `agent.wav` and the user's audio from the manifest; writes `<clip>/cues.json` and
+    `<run>/cues_summary.json`. Nothing is read from the agent's internal state. With --people, the same for every
+    person on video in a manifest: the human reference.
+    """
+    from pathlib import Path
+
+    from ovfdb.score import cue_judge
+    if people:
+        s = cue_judge.score_people(people, out or f"runs/cues_people/{Path(people).stem}", judge_path=judge, force=force)
+    else:
+        if not run_dir:
+            raise typer.BadParameter("give a run folder, or --people <manifest>")
+        s = cue_judge.score_run(run_dir, manifest=manifest or None, judge_path=judge, force=force)
+    typer.echo(cue_judge.table([s]))
+    if s["skipped"]:
+        typer.echo(f"skipped {len(s['skipped'])} clips, e.g. {s['skipped'][0]}")
+
+
 @app.command()
 def review(manifest: str = "manifest/ovfdb_v1.jsonl", port: int = 8765, review_file: str = "",
            no_browser: bool = False):
@@ -205,13 +231,16 @@ def review_apply(manifest: str = "manifest/ovfdb_v1.jsonl", review_file: str = "
 
 @app.command()
 def report(run_dirs: list[str], per_dynamic: bool = False, out: str = "results/summary.md",
-           manifest: str = "", rows: int = 0):
+           manifest: str = "", rows: int = 0,
+           cues: list[str] = typer.Option([], "--cues", help="further folder with a cues_summary.json, for the "
+                                          "cue signalling part only (repeatable), e.g. the people of the clips")):
     """WS5/WS8: Table-1 style summary with bootstrap CIs.
 
-    --manifest (+ --rows N = its first N rows) restricts every run to that common row set.
+    --manifest (+ --rows N = its first N rows) restricts every run to that common row set. Runs scored with
+    `ovfdb score-cues` add a "Cue signalling" part (docs/protocol.md section 11).
     """
     from ovfdb.score import report as rep
-    rep.write(run_dirs, per_dynamic=per_dynamic, out=out, manifest=manifest or None, rows=rows)
+    rep.write(run_dirs, per_dynamic=per_dynamic, out=out, manifest=manifest or None, rows=rows, cue_dirs=cues)
 
 
 if __name__ == "__main__":

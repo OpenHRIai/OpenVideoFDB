@@ -11,6 +11,7 @@
   <video id="agent" autoplay playsinline></video>
 </div>
 <div id="log"></div>
+<script src="av_probe.js"></script>
 <script>
 // Harness page for WebRTC-only avatar vendors (Tavus CVI via Daily, Anam via its JS SDK, HeyGen LiveAvatar via LiveKit).
 // Query: ?vendor=tavus|anam|heygen&ws=<port>&video=/clip/user.mp4&audio=/clip/user.wav&room=<daily url>|&token=<anam token>
@@ -19,6 +20,7 @@
 //   page -> py: {"ev":"log",...} | {"ev":"ready", ...} | {"ev":"started", t0_ms} | {"ev":"first_audio"|"first_video", t} |
 //               binary: 0x01 + float64 t_s + int16 pcm (16 kHz mono, agent audio)   | 0x02 + webm blob (at stop)
 //               {"ev":"stopped", ...stats} | {"ev":"vendor_stopped", reason}
+//               stats.av_timing = the audio-video timing self-report of av_probe.js (results/av_offset_source.md)
 //   py -> page: {"cmd":"go"} | {"cmd":"stop"}
 const q = new URLSearchParams(location.search);
 const vendor = q.get("vendor");
@@ -107,6 +109,7 @@ async function startRemoteCapture() {
 
 async function stopAll() {
   stats.stop_s = t0ms === null ? null : nowS();
+  try { if (window.avProbe) stats.av_timing = await window.avProbe.finish(); } catch (e) { log("av probe failed", String(e)); }
   if (recorder && recorder.state !== "inactive") {
     await new Promise(res => { recorder.onstop = res; recorder.stop(); });
   }
@@ -228,7 +231,9 @@ async function main() {
   } catch (e) { log("setup failed", String(e && e.stack || e)); send({ev: "error", msg: String(e)}); return; }
   ws.onmessage = async (m) => {
     const o = JSON.parse(m.data);
-    if (o.cmd === "go") { const t = startUserPlayback(); await startRemoteCapture(); onGo(); send({ev: "started", t0_ms: t, rec_start_s: stats.recorder_start_s}); }
+    if (o.cmd === "go") { const t = startUserPlayback(); await startRemoteCapture();
+      try { window.avProbe && window.avProbe.start(document.getElementById("agent"), t0ms, [remoteVideoTrack, remoteAudioTrack]); } catch (e) { log("av probe failed", String(e)); }
+      onGo(); send({ev: "started", t0_ms: t, rec_start_s: stats.recorder_start_s}); }
     else if (o.cmd === "stop") { await stopAll(); }
   };
 }
