@@ -25,6 +25,9 @@ evaluation code or official scorer. This repository provides:
 - **Cue signalling**, an extension that is not part of the paper: a judge trained on recorded
   conversations scores, from an agent's output video, whether its face or body shows that it is about to
   speak and that its turn is ending. See *Cue signalling* below.
+- **An adapter for robots and other bodies without a face**: a per-body table that fills the cue
+  judge's inputs from the body's own movements (a torso turn for gaze, a forward bend for the
+  mouth), with a first table for the Unitree G1. See *Robots and other bodies without a face*.
 
 Status (2026-10-16): the pipeline reproduces the paper's human-reference numbers on the
 NVIDIA test split where that is computable, and the two API models land within 0.25
@@ -150,6 +153,8 @@ clips), 95 % intervals from resampling clips:
 | Tavus CVI | 0.55 [0.50, 0.60] | too few pauses (16) |
 | VRM avatar driven by Moshi fine-tuned to announce its turns, live path | 0.89 [0.85, 0.92] | 0.57 [0.47, 0.68] |
 | The same with the announcements hidden (control) | 0.52 [0.48, 0.56] | 0.53 [0.45, 0.60] |
+| Simulated Unitree G1 driven by the same model, live path, through the channel map `g1_turn_bend` | 0.97 [0.95, 0.98] | 0.54 [0.43, 0.63] |
+| The same with the announcements hidden (control) | 0.54 [0.50, 0.57] | 0.53 [0.44, 0.62] |
 
 All five questions, both judges, the hold-out test and the limits: `results/cue_dimensions.md`,
 `results/cue_judge_findings.md` and `results/vrm_moshi_cues.md`. The judge has not been validated
@@ -177,9 +182,64 @@ uv run ovfdb score-cues <run folder>
 uv run ovfdb report <run folder> --cues <folder of the people's scores>
 ```
 
-A body without a face needs its own reader of joint angles from video and a table that fills the
-judge's inputs from them (`ovfdb/score/body_map.py`, with a first table for the Unitree G1). The
-reader used for the simulated G1 in the article is not part of this repository.
+### Robots and other bodies without a face
+
+A robot may have no eyes and no mouth and still show its turn-taking intentions with the movements
+it can make. Such a body is scored on the same questions, by the same judge files, as people and
+avatars. Two parts stand in for the face tracker:
+
+```
+video -> body reader (joint angles from pixels) -> channel map -> face track -> cue judge
+```
+
+**Channel map** (`ovfdb/score/body_map.py`, included). A table, declared per body, that says which
+movement of the body fills which input of the judge, in one of three ways:
+
+| Kind | Meaning |
+|---|---|
+| native | The body has the channel itself, for example a torso's direction as head direction, degree for degree |
+| substituted | Another movement stands for a channel the body lacks. The body's declared range of that movement is laid onto the range measured on people for the replaced channel |
+| rest | The body cannot show the channel. The input stays at people's resting value and carries no cue |
+
+A map is declared before scoring and is stored with every score, so a result states which inputs
+were native, substituted or left at rest. The scale of a substituted channel comes from people
+(300 people of 150 CANDOR conversations), not from the body, so a map cannot be tuned to the judge.
+
+The first map, `g1_turn_bend`, is for the Unitree G1, whose head is fixed to the torso:
+
+| Judge input | Filled from | Kind |
+|---|---|---|
+| Head turn | Waist turn (`waist_yaw_joint`) | native |
+| Mouth opening | Forward bend at the waist (`waist_pitch_joint`); 20 degrees of bend stand for people's usual opening while speaking | substituted |
+| Eye direction in the head | None: without eyes the line of sight is the head direction | rest |
+| Head pitch and roll, blinks | None | rest |
+
+It is the counterpart of the client mapping `turn_bend` of
+[pipecat-kinesics](https://github.com/OpenHRIai/pipecat-kinesics), which shows gaze on or off the
+partner as a waist turn and the mouth's posture as a forward bend. A map for another body is a
+JSON file of the same form (`body`, `about`, `columns`), passed by its path.
+
+**Body reader** (not included). Any program that reads the body's joint angles from the video and
+writes, for each clip of a run, `lanes/body.npz` with `joints` (their names), `joints_deg` (frames
+by joints, in degrees from the rest pose, at 10 frames per second), `fps` and `cost` (the reader's
+match per frame, used to mark frames where the body was not found). The reader behind the G1
+scores above fits the robot's public 3D model to each frame; it is a prototype and is not part of
+this repository. Every joint a map reads should pass a known-pose check of the reader on that body.
+
+```bash
+uv run python scripts/body_face_track.py <run folder> --map g1_turn_bend
+```
+
+```bash
+uv run ovfdb score-cues <run folder>
+```
+
+The first command writes the face track from the reader's output; the second then scores the run
+without calling the face tracker. `scripts/g1_render.py` and `scripts/g1_live_record.py` render
+and record the simulated G1 of pipecat-kinesics.
+
+The simulated G1 scores above people on the bid (0.97 against 0.73). This is not a merit: the
+simulated robot is still unless a cue moves it, so any movement separates a bid from listening.
 
 ## Quick start
 

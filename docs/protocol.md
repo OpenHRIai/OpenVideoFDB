@@ -361,7 +361,10 @@ judge trained on Seamless Interaction agrees within 0.04). Reading the face of a
   network.
 - *Bids without speech.* A bid that is not followed by an utterance is not an event here.
 - *The user is a recording.* Whether the user reacts to the agent's cues cannot be seen.
-- *Faces only.* A body without a face the tracker finds cannot be scored.
+- *Bodies without a face.* The judge reads a face track. A body without a face the tracker finds is scored through
+  a reader of its joint angles from video and a channel map (`ovfdb/score/body_map.py`), a table declared per body
+  that fills the judge's inputs from the body's own movements; an input the body cannot show stays at people's
+  resting value. No body reader is part of this repository.
 
 **Use.** `ovfdb score-cues <run>` writes `<clip>/cues.json` (every question with the judge's probability) and
 `<run>/cues_summary.json`; `ovfdb score-cues --people <manifest>` scores the people on video in a manifest. Needs
