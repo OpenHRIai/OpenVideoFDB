@@ -15,6 +15,10 @@ on the local branch `public`, which holds exactly what is public:
 
 - 2026-12-01 — cue signalling (judge code, report, protocol section 11, results, model cards, channel map for
   bodies without a face).
+- 2026-12-01 — body reader (`ovfdb/score/body_reader.py`, `scripts/body_reader.py`, `scripts/fetch_g1_model.sh`, two
+  stored camera calibrations, `robot` extra, `tests/test_body_reader.py`). Ported from the prototype of the robot
+  work; in one environment the port and the prototype give identical readings on a whole clip, and the known-pose
+  check gives the figures reported before (0.991 and 1.012 degrees read per degree drawn).
 
 ## Contract changes
 _Record any edit to `ovfdb/schema.py` or `ovfdb/harness/base.py` here so other sessions rebase._

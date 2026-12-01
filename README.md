@@ -25,9 +25,10 @@ evaluation code or official scorer. This repository provides:
 - **Cue signalling**, an extension that is not part of the paper: a judge trained on recorded
   conversations scores, from an agent's output video, whether its face or body shows that it is about to
   speak and that its turn is ending. See *Cue signalling* below.
-- **An adapter for robots and other bodies without a face**: a per-body table that fills the cue
+- **An adapter for robots and other bodies without a face**: a reader of the robot's joint angles
+  from video (a fit of its public 3D model to each picture) and a per-body table that fills the cue
   judge's inputs from the body's own movements (a torso turn for gaze, a forward bend for the
-  mouth), with a first table for the Unitree G1. See *Robots and other bodies without a face*.
+  mouth), both with the Unitree G1 as the first body. See *Robots and other bodies without a face*.
 
 Status (2026-10-16): the pipeline reproduces the paper's human-reference numbers on the
 NVIDIA test split where that is computable, and the two API models land within 0.25
@@ -219,12 +220,30 @@ It is the counterpart of the client mapping `turn_bend` of
 partner as a waist turn and the mouth's posture as a forward bend. A map for another body is a
 JSON file of the same form (`body`, `about`, `columns`), passed by its path.
 
-**Body reader** (not included). Any program that reads the body's joint angles from the video and
-writes, for each clip of a run, `lanes/body.npz` with `joints` (their names), `joints_deg` (frames
-by joints, in degrees from the rest pose, at 10 frames per second), `fps` and `cost` (the reader's
-match per frame, used to mark frames where the body was not found). The reader behind the G1
-scores above fits the robot's public 3D model to each frame; it is a prototype and is not part of
-this repository. Every joint a map reads should pass a known-pose check of the reader on that body.
+**Body reader** (`ovfdb/score/body_reader.py`, included as a prototype). It reads joint angles
+from pixels alone: for each picture it draws the robot's published 3D model with MuJoCo and
+searches for the joint angles at which the drawing matches the picture (overlap of the two
+silhouettes, plus the distance between their edges). The first body is the Unitree G1, with its
+waist turn and bend, right shoulder pitch and right elbow. For each clip of a run it writes
+`lanes/body.npz`: `joints` (their names), `joints_deg` (pictures by joints, in degrees from the
+rest pose, at 10 pictures per second), `fps` and `cost` (the match per picture, used to mark
+pictures where the body was not found). Any other reader that writes this file can take its place.
+
+```bash
+scripts/fetch_g1_model.sh
+```
+
+```bash
+uv run --extra robot python scripts/body_reader.py calibrate <picture or video of the robot at rest> --out my_camera.json
+```
+
+```bash
+uv run --extra robot python scripts/body_reader.py check <folder of known poses> --camera my_camera.json
+```
+
+```bash
+uv run --extra robot python scripts/body_reader.py run <run folder> --camera my_camera.json
+```
 
 ```bash
 uv run python scripts/body_face_track.py <run folder> --map g1_turn_bend
@@ -234,9 +253,32 @@ uv run python scripts/body_face_track.py <run folder> --map g1_turn_bend
 uv run ovfdb score-cues <run folder>
 ```
 
-The first command writes the face track from the reader's output; the second then scores the run
-without calling the face tracker. `scripts/g1_render.py` and `scripts/g1_live_record.py` render
-and record the simulated G1 of pipecat-kinesics.
+The first command downloads the G1 model from MuJoCo Menagerie (BSD-3-Clause, Unitree Robotics);
+it is not included here. `calibrate` finds the camera once per view from a picture of the robot at
+rest. `check` is the known-pose check: it reads pictures of the robot holding known joint angles
+and prints, per joint, the degrees read per degree drawn. `run` reads every clip; the last two
+commands write the face track and score the run without calling the face tracker. Two camera
+calibrations for the robot pane of pipecat-kinesics are stored and can be named in place of a file:
+`g1_kinesics_replay` and `g1_kinesics_live`. `scripts/g1_render.py` and
+`scripts/g1_live_record.py` render and record that simulated G1.
+
+What the reader was checked on, and its limits:
+
+- **Known poses.** On 35 pictures of the simulated G1 holding known waist angles (turn up to 24
+  degrees to either side, bend from −6 to 25 degrees), read as the runs are read (half size): 0.991 degrees read per
+  degree drawn on the turn (median error 0.13 degrees, largest 0.52) and 1.012 on the bend (median
+  error 0.11 degrees, largest 0.28).
+- **Recordings.** Against the angles the simulation reached, which no score reads: median error
+  0.12 to 0.13 degrees on the turn and 0.43 to 0.44 degrees on the bend, on the live recordings.
+- **It needs a dark background**, a fixed camera and one body in the picture. The picture's
+  silhouette is its largest bright region.
+- **The search is local.** It starts from the previous picture's answer and is repeated from the
+  rest pose when the match is poor; a large movement between two pictures can be lost.
+- **Simulation only.** It has been run on a drawn robot, not on video of a physical one.
+- **Readings depend slightly on the OpenCV version** (video decoding and edge detection): between
+  two versions, the same clip differed by a mean 0.03 to 0.11 degrees and at most 1.1 degrees.
+- A pose estimator trained on people (MediaPipe Pose Landmarker) failed the known-pose check on
+  the G1 and is not used.
 
 The simulated G1 scores above people on the bid (0.97 against 0.73). This is not a merit: the
 simulated robot is still unless a cue moves it, so any movement separates a bid from listening.
@@ -292,7 +334,8 @@ ovfdb/data/            seamless.py (open clips, rebuild), nvidia.py (gated refer
 ovfdb/mine/            candidate finders, VLM verification, trimming, prompts, captions
 ovfdb/harness/         real-time streamer, recorder, providers/
 ovfdb/score/           asr, vad, timing (App. C.2), judge (App. F), report;
-                       lanes (face tracker), cue_judge, body_map (cue signalling)
+                       lanes (face tracker), cue_judge (cue signalling);
+                       body_reader, body_map (bodies without a face)
 release/               model cards of the cue judges published on Hugging Face
 ovfdb/review/          human annotator page
 manifest/              published manifests (Seamless-derived); NVIDIA manifests are git-ignored

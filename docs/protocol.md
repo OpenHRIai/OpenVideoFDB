@@ -364,7 +364,9 @@ judge trained on Seamless Interaction agrees within 0.04). Reading the face of a
 - *Bodies without a face.* The judge reads a face track. A body without a face the tracker finds is scored through
   a reader of its joint angles from video and a channel map (`ovfdb/score/body_map.py`), a table declared per body
   that fills the judge's inputs from the body's own movements; an input the body cannot show stays at people's
-  resting value. No body reader is part of this repository.
+  resting value. A prototype reader that fits a robot's public 3D model to each picture is in
+  `ovfdb/score/body_reader.py`, with the Unitree G1 as its first body; it needs a dark background and a camera
+  calibrated once per view.
 
 **Use.** `ovfdb score-cues <run>` writes `<clip>/cues.json` (every question with the judge's probability) and
 `<run>/cues_summary.json`; `ovfdb score-cues --people <manifest>` scores the people on video in a manifest. Needs

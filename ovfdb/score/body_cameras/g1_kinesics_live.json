@@ -1,0 +1,15 @@
+{
+ "body": "unitree_g1",
+ "about": "The robot pane of the pipecat-kinesics page recorded in the browser at 640 by 480 pixels (scripts/g1_live_record.py); calibrated on one picture of a live recording with the robot at rest. A correctly read picture has a match cost of about 0.23 on these recordings, against 0.08 on the frame-by-frame drawings.",
+ "camera": {
+  "azimuth_deg": 160.591083464674,
+  "elevation_deg": -4.928903576067327,
+  "distance_m": 0.9049480665336642,
+  "lookat_x_m": -0.010439729480816255,
+  "lookat_y_m": 0.0032565704411699654,
+  "lookat_z_m": 1.0999749879542908,
+  "fovy_deg": 36.60063489974402
+ },
+ "cost": 0.2749082921084415,
+ "threshold": 28
+}

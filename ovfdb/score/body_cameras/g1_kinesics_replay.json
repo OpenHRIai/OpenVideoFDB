@@ -1,0 +1,15 @@
+{
+ "body": "unitree_g1",
+ "about": "The robot pane of the pipecat-kinesics page drawn frame by frame at 640 by 480 pixels (scripts/g1_render.py); calibrated on the rest pose of the known-pose pictures.",
+ "camera": {
+  "azimuth_deg": 159.64264376414926,
+  "elevation_deg": -7.256536589845803,
+  "distance_m": 0.9529943178655883,
+  "lookat_x_m": -0.0285530666748419,
+  "lookat_y_m": 0.010153423806590175,
+  "lookat_z_m": 1.0962372661612427,
+  "fovy_deg": 35.09590707787653
+ },
+ "cost": 0.12793547546824327,
+ "threshold": 28
+}

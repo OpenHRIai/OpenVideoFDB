@@ -110,8 +110,8 @@ test set, a different corpus (interval from resampling clips; 44 to 238 true eve
   asked people to watch the same moments, so it is not shown that viewers perceive these cues, nor that a higher
   score looks more natural or is preferred.
 - **Made for faces.** A body without a face the tracker finds needs its own reader of joint angles from video
-  and a table that fills the judge's inputs from them (`ovfdb/score/body_map.py` in OpenVideoFDB). No such
-  reader is part of this release.
+  and a table that fills the judge's inputs from them (`ovfdb/score/body_map.py` in OpenVideoFDB). OpenVideoFDB
+  includes a prototype reader for the Unitree G1 (`ovfdb/score/body_reader.py`); it is not part of this release.
 - **Bids followed by speech only.** A bid that is not followed by an utterance is not an event.
 - **Vertical gaze is weak.** The tracker's vertical gaze has about a third of its horizontal sensitivity. Gaze is
   head angle plus eye angle in the head, asin(3.2 × iris offset); the factor 3.2 was fitted on the Columbia Gaze
