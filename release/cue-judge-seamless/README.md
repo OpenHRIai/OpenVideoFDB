@@ -16,7 +16,7 @@ library_name: numpy
 **Licence.** CC BY-NC 4.0, the licence of the training data (Seamless Interaction, Meta). Non-commercial use only.
 The files hold network weights only and no recordings.
 
-**Description and results.** [Does the body show the turn coming? Cue signalling, a new dimension for
+**Description and results.** [Do the face and body show the turn coming? Cue signalling, a new dimension for
 OpenVideoFDB](https://openhri.ai/research/cue-signalling/) (OpenHRI, 2026). Code:
 [OpenVideoFDB](https://github.com/OpenHRIai/OpenVideoFDB).
 

@@ -57,14 +57,14 @@ Verbal Backchanneling, Turn-taking, Emotion Matching.
 
 ## Cue signalling
 
-OpenVideoFDB also scores whether an agent's body shows its turn-taking intentions (that it is about
+OpenVideoFDB also scores whether an agent's face or body shows its turn-taking intentions (that it is about
 to speak; that its turn is ending), from the agent's output video. This extension is not part of
 the VideoFDB paper's protocol and uses no file of this dataset. The judges that score it are
 published as models: [OpenHRI/cue-judge-candor](https://huggingface.co/OpenHRI/cue-judge-candor)
 (trained on the CANDOR Corpus) and
 [OpenHRI/cue-judge-seamless](https://huggingface.co/OpenHRI/cue-judge-seamless) (trained on Seamless
 Interaction, CC BY-NC 4.0). Description and results:
-[Does the body show the turn coming?](https://openhri.ai/research/cue-signalling/)
+[Do the face and body show the turn coming?](https://openhri.ai/research/cue-signalling/)
 
 ## Known limitations
 

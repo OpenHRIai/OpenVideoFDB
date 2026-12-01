@@ -23,7 +23,7 @@ evaluation code or official scorer. This repository provides:
   corpus (CC BY-NC 4.0) for anyone who does not.
 - **A human annotator page** (`ovfdb review`) to check mined clips by eye.
 - **Cue signalling**, an extension that is not part of the paper: a judge trained on recorded
-  conversations scores, from an agent's output video, whether its body shows that it is about to
+  conversations scores, from an agent's output video, whether its face or body shows that it is about to
   speak and that its turn is ending. See *Cue signalling* below.
 
 Status (2026-10-16): the pipeline reproduces the paper's human-reference numbers on the
@@ -126,7 +126,7 @@ produces verbal backchannels ("mhm") while the user holds the floor.
 An extension, not part of the VideoFDB paper's protocol (`docs/protocol.md`, section 11;
 article: [openhri.ai/research/cue-signalling/](https://openhri.ai/research/cue-signalling/)).
 The paper scores when an agent speaks and how its reply is rated. This measure asks whether the
-agent's body shows its turn-taking intentions. A small judge, trained on people in conversation,
+agent's face, or its body where it has no face, shows its turn-taking intentions. A small judge, trained on people in conversation,
 reads the agent's output video through a face tracker and answers five questions, each comparing
 two kinds of moments of the same party:
 

@@ -29,7 +29,7 @@ data set made available for non-commercial use.
 **Citation of the corpus.** Reece, A., et al. (2023). The CANDOR corpus: Insights from a large multimodal dataset
 of naturalistic conversation. *Science Advances*, 9(13), eadf3197.
 
-**Description and results.** [Does the body show the turn coming? Cue signalling, a new dimension for
+**Description and results.** [Do the face and body show the turn coming? Cue signalling, a new dimension for
 OpenVideoFDB](https://openhri.ai/research/cue-signalling/) (OpenHRI, 2026). Code:
 [OpenVideoFDB](https://github.com/OpenHRIai/OpenVideoFDB).
 
